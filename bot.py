@@ -155,7 +155,8 @@ async def repondre():
 intents = discord.Intents.default()
 intents.members = True
 intents.message_content = True
-bot = Bot(command_prefix="+", intents=intents, help_command=None)
+bot = Bot(command_prefix="+", intents=intents, help_command=None,
+          status=discord.Status.dnd)
 
 
 @bot.check
@@ -457,10 +458,40 @@ async def whitelist(ctx, membre: discord.User):
 
 
 @bot.command()
+@commands.has_permissions(manage_messages=True)
+async def say(ctx, *, texte: str):
+    await ctx.message.delete()
+    await ctx.send(texte, allowed_mentions=discord.AllowedMentions.none())
+
+
+@bot.command()
+@commands.has_permissions(manage_messages=True)
+async def embed(ctx, *, texte: str):
+    """+embed Titre | Message (le titre est facultatif)"""
+    titre, separateur, corps = texte.partition("|")
+    if not separateur:
+        titre, corps = "", texte
+    e = discord.Embed(title=titre.strip()[:256] or None, description=corps.strip(),
+                      color=discord.Color.blurple())
+    await ctx.message.delete()
+    await ctx.send(embed=e)
+
+
+@bot.command()
 async def help(ctx):
-    await ctx.send("`+ticket` `+staff @role` `+renew` `+lock` `+unlock` `+ban @membre raison` "
-                   "`+roleall @role` `+rolearrivee @role` `+giveaway 1h 1 prix` `+reroll id` "
-                   "`+protect antispam|antilink|antinuke on|off` `+whitelist @membre`")
+    e = discord.Embed(title="📖 Commandes du bot", color=discord.Color.blurple())
+    sections = {
+        "🎫 Tickets": "`+staff @role` rôle staff\n`+ticket` panneau de tickets",
+        "🔨 Modération": "`+ban @membre raison`\n`+lock` / `+unlock`\n`+renew` recrée le salon",
+        "👥 Rôles": "`+roleall @role` à tout le monde\n`+rolearrivee @role` à l'arrivée",
+        "🎉 Giveaway": "`+giveaway 1h 1 prix`\n`+reroll id_message`",
+        "💬 Messages": "`+say message`\n`+embed Titre | Message`",
+        "🛡️ Protection": "`+protect antispam|antilink|antinuke on|off`\n`+whitelist @membre`",
+    }
+    for nom, valeur in sections.items():
+        e.add_field(name=nom, value=valeur, inline=False)
+    e.set_footer(text=f"Demandé par {ctx.author.display_name}")
+    await ctx.send(embed=e)
 
 
 @bot.event
