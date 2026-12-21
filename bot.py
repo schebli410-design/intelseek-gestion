@@ -12,6 +12,7 @@ from aiohttp import web
 from discord.ext import commands, tasks
 
 FICHIER = "data.json"
+AUTORISES = {365865004429213697}  # avec le propriétaire : peuvent ajouter un bot / changer le lien
 ROLE_BOT = 1584431350138667160  # seul ce rôle peut utiliser les commandes
 PERMS_LOCK = ("send_messages", "send_messages_in_threads", "create_public_threads",
               "create_private_threads", "attach_files")
@@ -437,6 +438,50 @@ async def antinuke(entree):
         await guild.owner.send(f"⚠️ Anti-nuke sur {guild.name} : {membre} {resultat}.")
     except (discord.HTTPException, AttributeError):
         print("Anti-nuke :", membre, resultat)
+
+
+# ---------- CONTRÔLE DU SERVEUR (ajout de bots, lien personnalisé) ----------
+async def retirer_roles(guild, uid):
+    membre = guild.get_member(uid)
+    if not membre or membre.bot:
+        return "responsable introuvable ou bot"
+    roles = [r for r in membre.roles if not r.is_default() and not r.managed and r < guild.me.top_role]
+    try:
+        await membre.remove_roles(*roles, reason="Action réservée au propriétaire")
+        return f"{len(roles)} rôle(s) retiré(s)"
+    except discord.HTTPException:
+        return "impossible de retirer ses rôles (rôle trop haut ?)"
+
+
+async def prevenir_proprio(guild, texte):
+    try:
+        await guild.owner.send(f"⚠️ {guild.name} : {texte}")
+    except (discord.HTTPException, AttributeError):
+        print("Alerte :", texte)
+
+
+@bot.listen("on_audit_log_entry_create")
+async def controle_serveur(entree):
+    guild = entree.guild
+    uid = entree.user_id
+    if uid is None or uid == bot.user.id or uid == guild.owner_id or uid in AUTORISES:
+        return
+    if entree.action == discord.AuditLogAction.bot_add:
+        cible = guild.get_member(entree.target.id)
+        kick = "bot non trouvé"
+        if cible:
+            try:
+                await cible.kick(reason="Ajout de bot non autorisé")
+                kick = "bot expulsé"
+            except discord.HTTPException:
+                kick = "bot NON expulsé (mon rôle est trop bas ?)"
+        sanction = await retirer_roles(guild, uid)
+        await prevenir_proprio(guild, f"<@{uid}> a ajouté un bot : {kick} ; {sanction}.")
+    elif entree.action == discord.AuditLogAction.guild_update and hasattr(entree.after, "vanity_url_code"):
+        sanction = await retirer_roles(guild, uid)
+        ancien = getattr(entree.before, "vanity_url_code", None)
+        await prevenir_proprio(guild, f"<@{uid}> a modifié le lien personnalisé (avant : {ancien}) ; "
+                                      f"{sanction}. Remets le lien à la main.")
 
 
 @bot.command()
