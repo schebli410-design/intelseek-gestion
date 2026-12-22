@@ -1,4 +1,5 @@
 import asyncio
+import io
 import json
 import os
 import random
@@ -13,7 +14,6 @@ from discord.ext import commands, tasks
 
 FICHIER = "data.json"
 AUTORISES = {365865004429213697}  # avec le propriétaire : peuvent ajouter un bot / changer le lien
-ROLE_BOT = 1584431350138667160  # seul ce rôle peut utiliser les commandes
 PERMS_LOCK = ("send_messages", "send_messages_in_threads", "create_public_threads",
               "create_private_threads", "attach_files")
 
@@ -28,12 +28,15 @@ def charger():
 
 
 data = charger()
+DATA_CHANNEL_ID = int(os.environ.get("DATA_CHANNEL_ID", 0))
+stockage = {"msg": None, "actif": False, "sale": False}
 
 
 def sauver():
     with open(FICHIER + ".tmp", "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2)
     os.replace(FICHIER + ".tmp", FICHIER)
+    stockage["sale"] = True
 
 
 def est_staff(member):
@@ -139,9 +142,64 @@ async def tirer(salon, g):
                          allowed_mentions=discord.AllowedMentions.none())
 
 
+# ---------- SAUVEGARDE PERMANENTE (salon Discord privé) ----------
+def nouveau_fichier():
+    return discord.File(io.BytesIO(json.dumps(data, indent=2).encode()), "data.json")
+
+
+async def charger_distant():
+    if not DATA_CHANNEL_ID:
+        print("DATA_CHANNEL_ID absent : la config ne survivra pas aux redémarrages.")
+        return
+    try:
+        salon = await bot.fetch_channel(DATA_CHANNEL_ID)
+        async for m in salon.history(limit=100):
+            pj = m.attachments[0] if m.attachments else None
+            if m.author.id == bot.user.id and pj and pj.filename == "data.json":
+                data.update(json.loads(await pj.read()))
+                stockage["msg"] = m
+                break
+        stockage["actif"] = True
+    except (discord.HTTPException, ValueError) as e:
+        print("Chargement distant impossible, sauvegarde distante désactivée :", e)
+
+
+async def envoyer_distant():
+    salon = bot.get_channel(DATA_CHANNEL_ID) or await bot.fetch_channel(DATA_CHANNEL_ID)
+    if stockage["msg"]:
+        try:
+            stockage["msg"] = await stockage["msg"].edit(attachments=[nouveau_fichier()])
+            return
+        except discord.NotFound:
+            pass
+    stockage["msg"] = await salon.send("Sauvegarde de la configuration (ne pas supprimer).",
+                                       file=nouveau_fichier())
+
+
+@tasks.loop(seconds=5)
+async def synchroniser():
+    if stockage["actif"] and stockage["sale"]:
+        stockage["sale"] = False
+        try:
+            await envoyer_distant()
+        except discord.HTTPException as e:
+            stockage["sale"] = True
+            print("Sauvegarde distante échouée :", e)
+
+
 # ---------- BOT ----------
 class Bot(commands.Bot):
+    async def close(self):
+        if stockage["actif"] and stockage["sale"]:
+            try:
+                await envoyer_distant()
+            except Exception as e:
+                print("Dernière sauvegarde échouée :", e)
+        await super().close()
+
     async def setup_hook(self):
+        await charger_distant()
+        synchroniser.start()
         for vue in (PanelTicket(), FermerTicket(), BoutonGiveaway()):
             self.add_view(vue)
         verifier_giveaways.start()
@@ -166,7 +224,7 @@ bot = Bot(command_prefix="+", intents=intents, help_command=None,
 
 @bot.check
 async def role_requis(ctx):
-    return ctx.guild is not None and any(r.id == ROLE_BOT for r in ctx.author.roles)
+    return ctx.guild is not None and ctx.author.id == ctx.guild.owner_id
 
 
 @tasks.loop(seconds=10)
@@ -387,6 +445,7 @@ async def filtrer_lien(message):
 
 def exempte(message):
     return (not message.guild or message.author.bot
+            or message.author.id == message.guild.owner_id
             or not isinstance(message.author, discord.Member)
             or message.author.guild_permissions.manage_messages)
 
