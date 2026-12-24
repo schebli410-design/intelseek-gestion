@@ -39,9 +39,25 @@ def sauver():
     stockage["sale"] = True
 
 
+def est_autorise(member):
+    """Propriétaire du serveur ou personne whitelistée."""
+    return member.id == member.guild.owner_id or member.id in data["whitelist"].get(str(member.guild.id), [])
+
+
+def perm(**perms):
+    """Comme has_permissions, mais le propriétaire et les whitelistés passent toujours."""
+    base = commands.has_permissions(**perms)
+
+    async def predicate(ctx):
+        if est_autorise(ctx.author):
+            return True
+        return await discord.utils.maybe_coroutine(base.predicate, ctx)
+    return commands.check(predicate)
+
+
 def est_staff(member):
     role_id = data["staff"].get(str(member.guild.id))
-    return member.guild_permissions.manage_channels or any(r.id == role_id for r in member.roles)
+    return est_autorise(member) or member.guild_permissions.manage_channels or any(r.id == role_id for r in member.roles)
 
 
 def verifier_role(ctx, role):
@@ -224,7 +240,7 @@ bot = Bot(command_prefix="+", intents=intents, help_command=None,
 
 @bot.check
 async def role_requis(ctx):
-    return ctx.guild is not None and ctx.author.id == ctx.guild.owner_id
+    return ctx.guild is not None and est_autorise(ctx.author)
 
 
 @tasks.loop(seconds=10)
@@ -247,7 +263,7 @@ async def attendre():
 
 
 @bot.command()
-@commands.has_permissions(administrator=True)
+@perm(administrator=True)
 async def staff(ctx, role: discord.Role):
     data["staff"][str(ctx.guild.id)] = role.id
     sauver()
@@ -255,7 +271,7 @@ async def staff(ctx, role: discord.Role):
 
 
 @bot.command()
-@commands.has_permissions(administrator=True)
+@perm(administrator=True)
 async def ticket(ctx):
     embed = discord.Embed(title="Support", description="Clique sur le bouton pour ouvrir un ticket.")
     embed.color = discord.Color.dark_grey()
@@ -267,7 +283,7 @@ async def ticket(ctx):
 
 
 @bot.command()
-@commands.has_permissions(administrator=True)
+@perm(administrator=True)
 @commands.bot_has_permissions(manage_channels=True)
 async def renew(ctx):
     ancien = ctx.channel
@@ -287,7 +303,7 @@ async def renew(ctx):
 
 
 @bot.command()
-@commands.has_permissions(manage_channels=True)
+@perm(manage_channels=True)
 @commands.bot_has_permissions(manage_roles=True)
 async def lock(ctx):
     salon = ctx.channel
@@ -309,7 +325,7 @@ async def lock(ctx):
 
 
 @bot.command()
-@commands.has_permissions(manage_channels=True)
+@perm(manage_channels=True)
 @commands.bot_has_permissions(manage_roles=True)
 async def unlock(ctx):
     salon = ctx.channel
@@ -328,7 +344,7 @@ async def unlock(ctx):
 
 
 @bot.command()
-@commands.has_permissions(ban_members=True)
+@perm(ban_members=True)
 @commands.bot_has_permissions(ban_members=True)
 async def ban(ctx, cible: discord.User, *, raison="Aucune raison"):
     membre = ctx.guild.get_member(cible.id)
@@ -344,7 +360,7 @@ async def ban(ctx, cible: discord.User, *, raison="Aucune raison"):
 
 
 @bot.command()
-@commands.has_permissions(administrator=True)
+@perm(administrator=True)
 @commands.bot_has_permissions(manage_roles=True)
 @commands.max_concurrency(1, commands.BucketType.guild)
 async def roleall(ctx, role: discord.Role):
@@ -365,7 +381,7 @@ async def roleall(ctx, role: discord.Role):
 
 
 @bot.command(aliases=["roledariver"])
-@commands.has_permissions(administrator=True)
+@perm(administrator=True)
 async def rolearrivee(ctx, role: discord.Role):
     erreur = verifier_role(ctx, role)
     if erreur:
@@ -386,7 +402,7 @@ async def on_member_join(membre):
 
 
 @bot.command(aliases=["giveway"])
-@commands.has_permissions(manage_guild=True)
+@perm(manage_guild=True)
 async def giveaway(ctx, duree: str, gagnants: int, *, prix: str):
     m = re.fullmatch(r"(\d+)([smhj])", duree.lower())
     if not m or not 1 <= gagnants <= 20 or len(prix) > 200:
@@ -404,7 +420,7 @@ async def giveaway(ctx, duree: str, gagnants: int, *, prix: str):
 
 
 @bot.command()
-@commands.has_permissions(manage_guild=True)
+@perm(manage_guild=True)
 async def reroll(ctx, message_id: str):
     g = data["giveaways"].get(message_id)
     if not g or not g["fini"] or g["salon"] != ctx.channel.id:
@@ -445,7 +461,7 @@ async def filtrer_lien(message):
 
 def exempte(message):
     return (not message.guild or message.author.bot
-            or message.author.id == message.guild.owner_id
+            or (isinstance(message.author, discord.Member) and est_autorise(message.author))
             or not isinstance(message.author, discord.Member)
             or message.author.guild_permissions.manage_messages)
 
@@ -544,7 +560,7 @@ async def controle_serveur(entree):
 
 
 @bot.command()
-@commands.has_permissions(administrator=True)
+@perm(administrator=True)
 async def protect(ctx, module: str, etat: str):
     if ctx.author != ctx.guild.owner and module.lower() == "antinuke":
         return await ctx.send("Seul le propriétaire peut régler l'anti-nuke.")
@@ -571,14 +587,14 @@ async def whitelist(ctx, membre: discord.User):
 
 
 @bot.command()
-@commands.has_permissions(manage_messages=True)
+@perm(manage_messages=True)
 async def say(ctx, *, texte: str):
     await ctx.message.delete()
     await ctx.send(texte, allowed_mentions=discord.AllowedMentions.none())
 
 
 @bot.command()
-@commands.has_permissions(manage_messages=True)
+@perm(manage_messages=True)
 async def embed(ctx, *, texte: str):
     """+embed Titre | Message (le titre est facultatif)"""
     titre, separateur, corps = texte.partition("|")
@@ -662,7 +678,7 @@ async def souhaiter_bienvenue(membre):
 
 
 @bot.command()
-@commands.has_permissions(administrator=True)
+@perm(administrator=True)
 async def invite(ctx, salon: discord.TextChannel):
     data["bienvenue"][str(ctx.guild.id)] = salon.id
     sauver()
