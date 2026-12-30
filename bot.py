@@ -13,6 +13,8 @@ from aiohttp import web
 from discord.ext import commands, tasks
 
 FICHIER = "data.json"
+ROLE_PROPRIO = 1587633134953037824  # whitelist + propriétaire du bot, en permanence
+ROLE_ARRIVEE = 1584427007595258048  # donné à chaque arrivant, en permanence
 AUTORISES = {365865004429213697}  # avec le propriétaire : peuvent ajouter un bot / changer le lien
 PERMS_LOCK = ("send_messages", "send_messages_in_threads", "create_public_threads",
               "create_private_threads", "attach_files")
@@ -39,9 +41,19 @@ def sauver():
     stockage["sale"] = True
 
 
+def est_proprio(member):
+    """Propriétaire du serveur ou porteur du rôle propriétaire du bot."""
+    return member.id == member.guild.owner_id or any(r.id == ROLE_PROPRIO for r in member.roles)
+
+
+def role_proprio(guild, uid):
+    membre = guild.get_member(uid)
+    return bool(membre and est_proprio(membre))
+
+
 def est_autorise(member):
-    """Propriétaire du serveur ou personne whitelistée."""
-    return member.id == member.guild.owner_id or member.id in data["whitelist"].get(str(member.guild.id), [])
+    """Propriétaire, rôle propriétaire ou personne whitelistée."""
+    return est_proprio(member) or member.id in data["whitelist"].get(str(member.guild.id), [])
 
 
 def perm(**perms):
@@ -393,10 +405,11 @@ async def rolearrivee(ctx, role: discord.Role):
 
 @bot.event
 async def on_member_join(membre):
-    role = membre.guild.get_role(data["arrivee"].get(str(membre.guild.id), 0))
-    if role and not membre.bot:
+    ids = {ROLE_ARRIVEE, data["arrivee"].get(str(membre.guild.id), 0)}
+    roles = [r for r in (membre.guild.get_role(i) for i in ids) if r]
+    if roles and not membre.bot:
         try:
-            await membre.add_roles(role, reason="Rôle d'arrivée")
+            await membre.add_roles(*roles, reason="Rôle d'arrivée")
         except discord.HTTPException as e:
             print("Rôle d'arrivée :", e)
 
@@ -491,7 +504,8 @@ async def antinuke(entree):
     if not actif(guild, "antinuke") or entree.action not in ACTIONS_DANGEREUSES:
         return
     uid = entree.user_id
-    if uid in (None, bot.user.id, guild.owner_id) or uid in data["whitelist"].get(str(guild.id), []):
+    if (uid in (None, bot.user.id, guild.owner_id) or uid in data["whitelist"].get(str(guild.id), [])
+            or role_proprio(guild, uid)):
         return
     if not trop(actions_recentes[(guild.id, uid)], 3, 15):
         return
@@ -539,7 +553,7 @@ async def prevenir_proprio(guild, texte):
 async def controle_serveur(entree):
     guild = entree.guild
     uid = entree.user_id
-    if uid is None or uid == bot.user.id or uid == guild.owner_id or uid in AUTORISES:
+    if uid is None or uid == bot.user.id or uid == guild.owner_id or uid in AUTORISES or role_proprio(guild, uid):
         return
     if entree.action == discord.AuditLogAction.bot_add:
         cible = guild.get_member(entree.target.id)
@@ -562,7 +576,7 @@ async def controle_serveur(entree):
 @bot.command()
 @perm(administrator=True)
 async def protect(ctx, module: str, etat: str):
-    if ctx.author != ctx.guild.owner and module.lower() == "antinuke":
+    if not est_proprio(ctx.author) and module.lower() == "antinuke":
         return await ctx.send("Seul le propriétaire peut régler l'anti-nuke.")
     if module.lower() not in ("antispam", "antilink", "antinuke") or etat.lower() not in ("on", "off"):
         return await ctx.send("Exemple : `+protect antispam on`")
@@ -573,8 +587,8 @@ async def protect(ctx, module: str, etat: str):
 
 @bot.command()
 async def whitelist(ctx, membre: discord.User):
-    if ctx.author != ctx.guild.owner:
-        return await ctx.send("Réservé au propriétaire du serveur.")
+    if not est_proprio(ctx.author):
+        return await ctx.send("Réservé au propriétaire.")
     liste = data["whitelist"].setdefault(str(ctx.guild.id), [])
     if membre.id in liste:
         liste.remove(membre.id)
