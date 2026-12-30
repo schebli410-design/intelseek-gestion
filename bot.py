@@ -8,9 +8,24 @@ import datetime
 import asyncio
 from collections import defaultdict, deque
 
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
+
 # ================= CONFIGURATION =================
 PREFIX = "+"
-TOKEN = "TON_TOKEN_ICI"
+
+# Lecture du token depuis l'environnement (DISCORD_TOKEN ou TOKEN)
+TOKEN = os.getenv("DISCORD_TOKEN") or os.getenv("TOKEN") or os.getenv("BOT_TOKEN")
+
+if not TOKEN:
+    raise RuntimeError(
+        "❌ Token introuvable ! Ajoute une variable d'environnement DISCORD_TOKEN ou TOKEN."
+    )
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 # IDs whitelist permanents
 WL_USERS = {448999584849461270, 1586820332763873460}
@@ -19,11 +34,11 @@ WL_ROLES = {1584999722442031134, 1585409634267701318}
 # Rôle d'arrivée automatique
 AUTO_ROLE_ID = 1584427007595258048
 
-# Logo Datafix (même dossier que bot.py)
-LOGO_FILE = "datafix.png"
+# Logo Datafix
+LOGO_FILE = os.path.join(BASE_DIR, "datafix.png")
 LOGO_NAME = "datafix.png"
 
-CONFIG_FILE = "config.json"
+CONFIG_FILE = os.path.join(BASE_DIR, "config.json")
 
 DEFAULT_CONFIG = {
     "wllink_roles": [],
@@ -61,7 +76,7 @@ nuke_tracker = defaultdict(int)
 invites_cache = {}
 ticket_counter = 0
 
-# ================= HELPER LOGO DATAIFX =================
+# ================= HELPER LOGO DATAFIX =================
 def apply_datafix_logo(embed: discord.Embed):
     if os.path.exists(LOGO_FILE):
         embed.set_thumbnail(url=f"attachment://{LOGO_NAME}")
@@ -205,7 +220,6 @@ async def on_invite_create(invite):
 async def on_member_join(member):
     guild = member.guild
 
-    # Attribution du rôle d'arrivée
     auto_role = guild.get_role(AUTO_ROLE_ID)
     if auto_role:
         try:
@@ -213,7 +227,6 @@ async def on_member_join(member):
         except Exception as e:
             print(f"Impossible d'ajouter le rôle d'arrivée: {e}")
 
-    # Suivi de l'inviteur
     inviter = None
     try:
         current_invites = await guild.invites()
@@ -227,7 +240,6 @@ async def on_member_join(member):
     except Exception as e:
         print(f"Erreur invite: {e}")
 
-    # Message de bienvenue
     wc_id = config.get("welcome_channel")
     if wc_id:
         wc = guild.get_channel(wc_id)
@@ -271,7 +283,6 @@ async def help(ctx):
     )
     await send_datafix(ctx, embed=embed)
 
-# --- +roleall ---
 @bot.command()
 @commands.has_permissions(administrator=True)
 async def roleall(ctx, role: discord.Role):
@@ -288,7 +299,6 @@ async def roleall(ctx, role: discord.Role):
                 pass
     await msg.edit(content=f"✅ Rôle {role.mention} ajouté à **{count}** membres.")
 
-# --- +snipe ---
 @bot.command()
 async def snipe(ctx):
     if not snipes[ctx.channel.id]:
@@ -298,7 +308,6 @@ async def snipe(ctx):
         embed.add_field(name=f"{i}. {s['author']} ({s['time']})", value=s["content"] or "*[Vide/Media]*", inline=False)
     await send_datafix(ctx, embed=embed)
 
-# --- +renew ---
 @bot.command()
 @commands.has_permissions(manage_channels=True)
 async def renew(ctx):
@@ -309,7 +318,6 @@ async def renew(ctx):
     await ch.delete()
     await new_ch.send("✅ Salon recréé avec succès.")
 
-# --- +invite (Welcome) ---
 @bot.command()
 @commands.has_permissions(administrator=True)
 async def invite(ctx):
@@ -317,7 +325,6 @@ async def invite(ctx):
     save_config(config)
     await ctx.send("✅ Ce salon a été défini comme salon de bienvenue (avec système d'inviteur).")
 
-# --- +ghost ---
 @bot.command()
 @commands.has_permissions(administrator=True)
 async def ghost(ctx, *channels: discord.TextChannel):
@@ -327,7 +334,6 @@ async def ghost(ctx, *channels: discord.TextChannel):
     save_config(config)
     await ctx.send(f"✅ Ghost-ping activé sur : {', '.join([c.mention for c in channels])}")
 
-# --- WHITELISTS ---
 def parse_target(ctx, target_str):
     if target_str.startswith("<@&") and target_str.endswith(">"):
         return "role", int(target_str[3:-1])
